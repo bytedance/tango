@@ -41,6 +41,7 @@ list.
 
 ### Runtime Enhancements
 - Balanced GC: allocates small objects using bump‑pointer on the per‑G allocation buffer and manages that memory via a moving‑object GC, improving object allocation and reclamation efficiency.
+- Wide Trie for sync.Map: uses 128 instead of 16 children per node in the hash trie behind `sync.Map`, speeding up lookups in large maps.
 
 ### Diagnostics & Observability
 - pprof Enhancements: enhances pprof to expose details of Go heap allocation and reclamation, and allows dynamically viewing and modifying select Go runtime configurations while the program is running—without restart or code changes.
@@ -104,6 +105,11 @@ env -u GOROOT GOEXPERIMENT=tangollvm \
 Balanced GC (runtime option): enable Balanced GC by setting GODEBUG=gab=2.
 ```bash
 export GODEBUG=gab=2
+```
+
+Wide Trie for sync.Map (compile‑time option): build with `GOEXPERIMENT=widetrie`. Use it for large maps that are mostly read. A map takes about twice the memory, and adding new keys, `Range` and `Clear` are slower, so it is not suitable for many small maps or for workloads that keep adding new keys.
+```bash
+GOEXPERIMENT=widetrie go build -o my_app main.go
 ```
 
 LargeAllocTrace (runtime option): before startup, set GODEBUG=largealloctrace=104857600 to record call stacks for individual allocations not smaller than 100MB.
