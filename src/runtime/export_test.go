@@ -2596,3 +2596,15 @@ func FindModuledataByGCdata(pc uintptr) *MockModuleData {
 func IsModuleDataOptEnabled() bool {
 	return isModuleDataOptEnabled()
 }
+
+// Step and StepExp expose the pcvalue table decoders for testing.
+// Step is the decoder in use (step_exp when GOEXPERIMENT=stepopt).
+func Step(p []byte, pc *uintptr, val *int32, first bool) ([]byte, bool) {
+	return step(p, pc, val, first)
+}
+
+func StepExp(p []byte, pc *uintptr, val *int32, first bool) ([]byte, bool) {
+	return step_exp(p, pc, val, first)
+}
+
+const PCQuantum = sys.PCQuantum

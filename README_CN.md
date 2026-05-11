@@ -32,6 +32,7 @@ Tango 按编译器、运行时、诊断以及标准库与 API 四类提供增强
 - **可选 LLVM 后端**：在默认 Go 编译器后端之外提供基于 LLVM 的可选编译期后端，用于探索不同的代码生成和优化策略。
 ### 运行时增强
 - **Balanced GC**：将小对象通过 bump pointer 的方式在 per-g allocation buffer 上分配，并使用移动对象 GC 管理这部分内存，提高对象分配和回收效率。
+- **pcvalue 解码优化**：直接解码 pcvalue 表中 1 字节和 2 字节的值，加快未命中 pcvalue 缓存时的栈回溯。
 ### 诊断与可观测性
 - **pprof 增强**：增强 pprof 能力，展示 Go 堆内存分配与回收细节以及在程序运行时可动态查看和修改部分 Go runtime 配置，无需重启或改代码即可生效。
 - **大内存分配追踪（LargeAllocTrace）**：在大内存申请时记录调用栈和对象大小信息，为 OOM 等问题提供辅助定位手段。
@@ -80,6 +81,10 @@ env -u GOROOT GOEXPERIMENT=tangollvm \
 - **Balanced GC**（运行期选项）：通过设置 `GODEBUG=gab=2` 启用 Balanced GC。
 ```bash
 export GODEBUG=gab=2
+```
+- **pcvalue 解码优化**（编译期选项）：使用 `GOEXPERIMENT=stepopt` 编译。
+```bash
+GOEXPERIMENT=stepopt go build -o my_app main.go
 ```
 - **大内存分配追踪（LargeAllocTrace）**：在启动前设置 `GODEBUG=largealloctrace=104857600`，记录单次分配不小于 100MB 的调用栈。
 ```bash

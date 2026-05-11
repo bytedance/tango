@@ -134,4 +134,7 @@ type Flags struct {
 
 	// TangoLLVM enables the TangoLLVM compiler backend.
 	TangoLLVM bool
+
+	// StepOpt enables optimization for func step in package runtime
+	StepOpt bool
 }

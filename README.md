@@ -41,6 +41,7 @@ list.
 
 ### Runtime Enhancements
 - Balanced GC: allocates small objects using bump‑pointer on the per‑G allocation buffer and manages that memory via a moving‑object GC, improving object allocation and reclamation efficiency.
+- Faster pcvalue Decoding: decodes 1-byte and 2-byte values of the pcvalue tables directly, speeding up tracebacks that miss the pcvalue cache.
 
 ### Diagnostics & Observability
 - pprof Enhancements: enhances pprof to expose details of Go heap allocation and reclamation, and allows dynamically viewing and modifying select Go runtime configurations while the program is running—without restart or code changes.
@@ -104,6 +105,11 @@ env -u GOROOT GOEXPERIMENT=tangollvm \
 Balanced GC (runtime option): enable Balanced GC by setting GODEBUG=gab=2.
 ```bash
 export GODEBUG=gab=2
+```
+
+Faster pcvalue Decoding (compile‑time option): build with `GOEXPERIMENT=stepopt`.
+```bash
+GOEXPERIMENT=stepopt go build -o my_app main.go
 ```
 
 LargeAllocTrace (runtime option): before startup, set GODEBUG=largealloctrace=104857600 to record call stacks for individual allocations not smaller than 100MB.
