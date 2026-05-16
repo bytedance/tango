@@ -30,6 +30,7 @@ Tango 按编译器、运行时、诊断以及标准库与 API 四类提供增强
 - **Beast 编译模式**：针对性优化后端、长期执行服务的编译器策略，生成高性能机器码。
 - **PGO（Profile-Guided Optimization）增强**：采用运行期的性能采样数据指导编译器调整优化策略，如热点函数内联、基本块布局、函数布局、条件分支优化等，进一步增强了 recursive 以及 栈扩容场景下的优化策略。
 - **可选 LLVM 后端**：在默认 Go 编译器后端之外提供基于 LLVM 的可选编译期后端，用于探索不同的代码生成和优化策略。
+- **分配路径强制内联**：将分配与 GC 标记路径上一组固定的 runtime 函数内联到调用处，消除它们之间的调用开销。
 ### 运行时增强
 - **Balanced GC**：将小对象通过 bump pointer 的方式在 per-g allocation buffer 上分配，并使用移动对象 GC 管理这部分内存，提高对象分配和回收效率。
 ### 诊断与可观测性
@@ -68,6 +69,10 @@ go build -opt=beast -o my_app main.go
 - **PGO 增强**（编译期选项）：使用采集好的 CPU profile 文件，通过 `-pgo perf.pb.gz` 参与编译。
 ```bash
 go build -pgo perf.pb.gz -gcflags=all='-d=pgorecursive=1,pgostacksize=1' -o my_app main.go
+```
+- **分配路径强制内联**（编译期选项）：对所有包设置 `-d=forceinline=1`。添加 `forceinlinelog=1` 可以打印名单内函数的内联位置。
+```bash
+go build -gcflags=all=-d=forceinline=1 -o my_app main.go
 ```
 - **LLVM 编译后端（实验性）**：先按照 [TangoLLVM 构建说明](doc/tangollvm.md)，
 使用 [TangoLLVM 仓库](https://github.com/bytedance/tangollvm) 构建匹配的工具链。普通 `make.bash` 构建不包含
