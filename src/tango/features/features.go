@@ -81,6 +81,8 @@ type tangoFeatures interface {
 // This function is a reserved method for 1.19 and later versions,
 // We intend to use linkname to provide the method for third-party libraries.
 // So please make sure that this method has been added in subsequent major releases.
+//
+//go:linkname getTangoFeatures
 func getTangoFeatures() interface{} {
 	return &tangoInstance{}
 }
