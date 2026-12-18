@@ -135,6 +135,10 @@ func lookup(p *Plugin, symName string) (Symbol, error) {
 }
 
 var (
+	// pluginsMu is exposed via linkname for third-party libraries that need
+	// to synchronize dynamic module registration with Go plugin loading.
+	//
+	//go:linkname pluginsMu
 	pluginsMu sync.Mutex
 	plugins   map[string]*Plugin
 )
