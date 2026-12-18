@@ -1,6 +1,9 @@
 // Copyright 2016 The Go Authors. All rights reserved.
+// Copyright (c) 2026 ByteDance Ltd. and/or its affiliates.
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
+//
+// This file has been modified by ByteDance Ltd. and/or its affiliates on 2026-12-18.
 
 //go:build (linux && cgo) || (darwin && cgo) || (freebsd && cgo)
 
@@ -135,6 +138,10 @@ func lookup(p *Plugin, symName string) (Symbol, error) {
 }
 
 var (
+	// pluginsMu is exposed via linkname for third-party libraries that need
+	// to synchronize dynamic module registration with Go plugin loading.
+	//
+	//go:linkname pluginsMu
 	pluginsMu sync.Mutex
 	plugins   map[string]*Plugin
 )
