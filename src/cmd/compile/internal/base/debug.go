@@ -91,6 +91,8 @@ type DebugFlags struct {
 	WrapGlobalMapCtl      int    `help:"global map init wrap control (0 => default, 1 => off, 2 => stress mode, no size cutoff)"`
 	ZeroCopy              int    `help:"enable zero-copy string->[]byte conversions" concurrent:"ok"`
 	FmtRewrite            int    `help:"print fmt rewrite optimization info" concurrent:"ok"`
+	ForceInline           int    `help:"enable force inline" concurrent:"ok"`
+	ForceInlineLog        int    `help:"print force inline log" concurrent:"ok"`
 
 	ConcurrentOk bool // true if only concurrentOk flags seen
 }

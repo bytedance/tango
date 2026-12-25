@@ -458,6 +458,9 @@ func ParseFlags() {
 	if Flag.LowerC < 1 {
 		log.Fatalf("-c must be at least 1, got %d", Flag.LowerC)
 	}
+	if Debug.ForceInline < 0 || Debug.ForceInline > 1 {
+		log.Fatalf("-d=forceinline must be 0 or 1, got %d", Debug.ForceInline)
+	}
 	if !concurrentBackendAllowed() {
 		Flag.LowerC = 1
 	}

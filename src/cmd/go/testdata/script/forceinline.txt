@@ -1,0 +1,264 @@
+# Test for force inline feature (-d forceinline option)
+
+env GO111MODULE=on
+env GOCACHE=${WORK}${/}gocache
+env GOPATH=${WORK}${/}gopath
+
+# ----------------------------------------------------------------------------------------------------------------------
+# Use -gcflags='-d forceinline=1', check default force inline function list worked.
+#
+
+go build -a -gcflags='all=-d forceinline=1 -d=forceinlinelog=2' .
+
+# Every name in the default list must still exist in the runtime.
+stderr -q 'force-inline enabled .* func=runtime\.nextFreeFast$'
+stderr -q 'force-inline enabled .* func=runtime\.\(\*mcache\)\.nextFree$'
+stderr -q 'force-inline enabled .* func=runtime\.\(\*mcentral\)\.cacheSpan$'
+stderr -q 'force-inline enabled .* func=runtime\.gcmarknewobject$'
+stderr -q 'force-inline enabled .* func=runtime\.deductAssistCredit$'
+stderr -q 'force-inline enabled .* func=runtime\.greyobject$'
+stderr -q 'force-inline enabled .* func=runtime\.newobject$'
+
+stderr -q 'force-inline enabled .* func=runtime.userArenaHeapBitsSetSliceType'
+stderr -q 'force-inline check allows `runtime\.\(\*mspan\)\.userArenaNextFree` inlining `runtime.userArenaHeapBitsSetSliceType`'
+
+stderr -q 'force-inline enabled .* func=runtime.mallocgcSmallScanNoHeader'
+# With sizespecializedmalloc, mallocgc1's no-header branch is eliminated before inlining.
+[!GOEXPERIMENT:sizespecializedmalloc] stderr -q 'force-inline check allows `runtime.mallocgc1` inlining `runtime.mallocgcSmallScanNoHeader`'
+stderr -q 'force-inline check allows `runtime.mallocgc1WithoutSizeSpecializedMalloc` inlining `runtime.mallocgcSmallScanNoHeader`'
+
+stderr -q 'force-inline enabled .* func=runtime.mallocgc1$'
+stderr -q 'force-inline enabled .* func=runtime.mallocgc2$'
+
+stderr -q 'force-inline enabled .* func=runtime.mallocgc'
+stderr -q 'force-inline check allows `runtime.newobject` inlining `runtime.mallocgc`'
+
+stderr -q 'force-inline enabled .* func=runtime.scanObject'
+stderr -q 'force-inline check allows `runtime.gcDrain` inlining `runtime.scanObject`'
+
+stderr -q 'force-inline enabled .* func=runtime.findObject'
+stderr -q 'force-inline check allows `runtime.scanObject` inlining `runtime.findObject`'
+
+# Every listed function is inlined somewhere.
+stderr -q 'force-inline check allows .* inlining `runtime\.nextFreeFast`'
+stderr -q 'force-inline check allows .* inlining `runtime\.\(\*mcache\)\.nextFree`'
+stderr -q 'force-inline check allows `runtime\.\(\*mcache\)\.refill` inlining `runtime\.\(\*mcentral\)\.cacheSpan`'
+stderr -q 'force-inline check allows .* inlining `runtime\.gcmarknewobject`'
+stderr -q 'force-inline check allows .* inlining `runtime\.deductAssistCredit`'
+stderr -q 'force-inline check allows .* inlining `runtime\.mallocgc1`'
+stderr -q 'force-inline check allows .* inlining `runtime\.mallocgc2`'
+stderr -q 'force-inline check allows .* inlining `runtime\.greyobject`'
+stderr -q 'force-inline check allows .* inlining `runtime\.newobject`'
+
+# Functions outside the list are not force-inlined.
+! stderr -q 'force-inline enabled .* func=test_module/nomain/sub.SmallFunc'
+! stderr -q 'force-inline enabled .* func=test_module/nomain/sub.BigFunc'
+
+# Ordinary inlining decisions for them are unchanged: SmallFunc is
+# inlined at its call sites, BigFunc exceeds the normal budget.
+go build -gcflags='test_module/...=-m=2 -d=forceinline=1' .
+stderr -q 'can inline SmallFunc '
+stderr -q 'main.go:.*: inlining call to sub.SmallFunc'
+stderr -q 'sub.go:.*: inlining call to SmallFunc'
+# The new inliner doubles the initial budget before scoring call sites.
+[!GOEXPERIMENT:newinliner] stderr -q 'cannot inline BigFunc: function too complex: cost [0-9]+ exceeds budget 80$'
+[GOEXPERIMENT:newinliner] stderr -q 'cannot inline BigFunc: function too complex: cost [0-9]+ exceeds budget 160$'
+! stderr -q 'inlining call to (sub\.)?BigFunc'
+! stderr -q 'force-inline'
+
+# ----------------------------------------------------------------------------------------------------------------------
+# Use -gcflags="-d forceinline=0" check disable force inline feature.
+#
+
+go build -a -gcflags='all=-d forceinline=0 -d forceinlinelog=2' .
+
+! stderr -q 'force-inline enabled'
+! stderr -q 'force-inline check allows'
+
+# ----------------------------------------------------------------------------------------------------------------------
+# Use -gcflags="-d forceinline=2", it is illegal setting value, expect build failed.
+#
+
+! go build -a -gcflags='all=-d forceinline=2 -d forceinlinelog=2' .
+
+stderr -q '-d=forceinline must be 0 or 1, got 2'
+
+# The value is rejected even if the package has no functions,
+# or inlining is disabled with -l.
+! go build -gcflags='-d=forceinline=2' ./constonly
+stderr -q '-d=forceinline must be 0 or 1, got 2'
+
+! go build -gcflags='-l -d=forceinline=2' ./nomain/sub
+stderr -q '-d=forceinline must be 0 or 1, got 2'
+
+! go build -gcflags='-d=forceinline=-1' ./constonly
+stderr -q '-d=forceinline must be 0 or 1, got -1'
+
+# ----------------------------------------------------------------------------------------------------------------------
+# Use -gcflags='all=-l -d forceinline=1", all functions cannot be inlined.
+# this test is verify the priority of option forceinline is lower than gcflags -l
+#
+
+go build -a -gcflags='all=-l -d forceinline=1 -d forceinlinelog=2' .
+
+! stderr -q 'force-inline enabled .* func=runtime.userArenaHeapBitsSetSliceType'
+! stderr -q 'force-inline enabled .* func=runtime.mallocgcSmallScanNoHeader'
+! stderr -q 'force-inline enabled .* func=runtime.mallocgc1$'
+! stderr -q 'force-inline enabled .* func=runtime.mallocgc2$'
+! stderr -q 'force-inline enabled .* func=runtime.mallocgc'
+! stderr -q 'force-inline enabled .* func=runtime.scanObject'
+! stderr -q 'force-inline enabled .* func=runtime.findObject'
+
+# ----------------------------------------------------------------------------------------------------------------------
+# Use -gcflags='all=-d forceinline=1", check the Binary Equivalence (BEP).
+#
+
+go build -a -gcflags='all=-d forceinline=1 -d forceinlinelog=2' -o bin1$GOEXE .
+go build -a -gcflags='all=-d forceinline=1 -d forceinlinelog=2' -o bin2$GOEXE .
+
+cmp -q bin1$GOEXE bin2$GOEXE
+
+# The program allocates and collects garbage with the inlined runtime.
+exec ./bin1$GOEXE
+stderr '^alloc ok$'
+
+-- go.mod --
+module test_module
+
+go 1.24
+-- main.go --
+package main
+
+import (
+	"runtime"
+	"test_module/nomain/sub"
+)
+
+type node struct {
+	next *node
+	buf  []byte
+}
+
+// alloc keeps pointer and pointer-free objects of several size classes
+// alive across garbage collections and checks their contents.
+func alloc() {
+	var head *node
+	for i := range 2000 {
+		n := &node{next: head, buf: make([]byte, 1+i*17%40000)}
+		n.buf[0], n.buf[len(n.buf)-1] = byte(i), byte(i)
+		head = n
+		if i%500 == 0 {
+			runtime.GC()
+		}
+	}
+	runtime.GC()
+	for i := 1999; i >= 0; i-- {
+		if head.buf[0] != byte(i) || head.buf[len(head.buf)-1] != byte(i) {
+			panic("corrupted object")
+		}
+		head = head.next
+	}
+	println("alloc ok")
+}
+
+func main() {
+	sub.Test()
+	sub.Test2()
+	test()
+	alloc()
+}
+
+func test() {
+	sub.SmallFunc()
+	sub.BigFunc()
+}
+-- nomain/sub/sub.go --
+package sub
+
+func Test() {
+	SmallFunc()
+	BigFunc()
+}
+
+func SmallFunc() {
+	println(1)
+}
+
+func BigFunc() {
+	canInlineFunc()
+	canInlineFunc()
+	canInlineFunc()
+	canInlineFunc()
+	canInlineFunc()
+	canInlineFunc()
+	canInlineFunc()
+	canInlineFunc()
+	canInlineFunc()
+	canInlineFunc()
+	canInlineFunc()
+	canInlineFunc()
+	canInlineFunc()
+	canInlineFunc()
+	canInlineFunc()
+	canInlineFunc()
+	canInlineFunc()
+	canInlineFunc()
+	canInlineFunc()
+	canInlineFunc()
+	canInlineFunc()
+	canInlineFunc()
+	canInlineFunc()
+	canInlineFunc()
+	canInlineFunc()
+	canInlineFunc()
+	canInlineFunc()
+	canInlineFunc()
+	canInlineFunc()
+	canInlineFunc()
+	canInlineFunc()
+	canInlineFunc()
+	canInlineFunc()
+	canInlineFunc()
+	canInlineFunc()
+	canInlineFunc()
+	canInlineFunc()
+	canInlineFunc()
+	canInlineFunc()
+	canInlineFunc()
+	canInlineFunc()
+	canInlineFunc()
+	canInlineFunc()
+	canInlineFunc()
+	canInlineFunc()
+}
+
+// This function's inline cost is 70
+func canInlineFunc() {
+	println(1, 2, 3, 4, 5, 6, 7, 8, 9)
+	println(1, 2, 3, 4, 5, 6, 7, 8, 9)
+	println(1, 2, 3, 4, 5, 6, 7, 8, 9)
+	println(1, 2, 3, 4, 5, 6, 7, 8, 9)
+	println(1, 2, 3, 4, 5, 6, 7, 8, 9)
+	println(1, 2, 3, 4, 5, 6, 7, 8, 9)
+	println(1, 2, 3, 4, 5, 6, 7, 8, 9)
+}
+
+func Test2() {
+	useDeferFunc()
+	markNoInlineFunc()
+}
+
+func useDeferFunc() {
+	defer func() {
+		print(1)
+	}()
+}
+
+//go:noinline
+func markNoInlineFunc() {
+	println(1)
+}
+-- constonly/c.go --
+package constonly
+
+const Answer = 42
