@@ -134,4 +134,7 @@ type Flags struct {
 
 	// TangoLLVM enables the TangoLLVM compiler backend.
 	TangoLLVM bool
+
+	// WideTrie uses larger children group in sync.hashtriemap
+	WideTrie bool
 }

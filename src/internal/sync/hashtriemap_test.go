@@ -6,12 +6,15 @@ package sync_test
 
 import (
 	"fmt"
+	"internal/goexperiment"
 	isync "internal/sync"
+	"maps"
 	"math"
 	"runtime"
 	"strconv"
 	"sync"
 	"testing"
+	"time"
 	"weak"
 )
 
@@ -36,6 +39,218 @@ func TestHashTrieMapTruncHash(t *testing.T) {
 		// near collisions, where only the last few bits of the hash differ.
 		return isync.NewTruncHashTrieMap[string, int]()
 	})
+}
+
+func TestHashTrieMapHash63Collision(t *testing.T) {
+	m := isync.NewXor1HashTrieMap[string, int]("k1", "k2")
+	m.LoadOrStore("k1", 1)
+	m.LoadOrStore("k2", 2)
+	expectPresent(t, "k1", 1)(m.Load("k1"))
+	expectPresent(t, "k2", 2)(m.Load("k2"))
+}
+
+// TestHashTrieMapLastLevel runs every operation on entries at the last level
+// of the trie, including two keys whose hashes are equal.
+func TestHashTrieMapLastLevel(t *testing.T) {
+	hashes := map[string]uintptr{"a": 0, "b": 1, "b2": 1}
+	keys := []string{"a", "b", "b2"}
+	newMap := func() *isync.HashTrieMap[string, int] {
+		return isync.NewHashTrieMapWithHash[string, int](func(k string) uintptr { return hashes[k] })
+	}
+	check := func(t *testing.T, m *isync.HashTrieMap[string, int], want map[string]int) {
+		t.Helper()
+		for _, k := range keys {
+			if v, ok := want[k]; ok {
+				expectPresent(t, k, v)(m.Load(k))
+			} else {
+				expectMissing(t, k, 0)(m.Load(k))
+			}
+		}
+		got := make(map[string]int)
+		m.Range(func(k string, v int) bool {
+			if _, ok := got[k]; ok {
+				t.Errorf("Range visited %q twice", k)
+			}
+			got[k] = v
+			return true
+		})
+		if !maps.Equal(got, want) {
+			t.Errorf("Range visited %v, want %v", got, want)
+		}
+	}
+
+	for _, tc := range []struct {
+		name  string
+		store func(m *isync.HashTrieMap[string, int], k string, v int)
+	}{
+		{"LoadOrStore", func(m *isync.HashTrieMap[string, int], k string, v int) { expectStored(t, k, v)(m.LoadOrStore(k, v)) }},
+		{"Swap", func(m *isync.HashTrieMap[string, int], k string, v int) {
+			expectNotLoadedFromSwap(t, k, v)(m.Swap(k, v))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newMap()
+			want := make(map[string]int)
+			for i, k := range keys {
+				tc.store(m, k, i)
+				want[k] = i
+				check(t, m, want)
+			}
+			for i, k := range keys {
+				expectLoaded(t, k, i)(m.LoadOrStore(k, -1))
+				expectLoadedFromSwap(t, k, i, i+10)(m.Swap(k, i+10))
+				expectNotSwapped(t, k, i, -1)(m.CompareAndSwap(k, i, -1))
+				expectSwapped(t, k, i+10, i+20)(m.CompareAndSwap(k, i+10, i+20))
+				want[k] = i + 20
+				check(t, m, want)
+			}
+			for i, k := range keys {
+				expectNotDeleted(t, k, -1)(m.CompareAndDelete(k, -1))
+				if i%2 == 0 {
+					expectDeleted(t, k, i+20)(m.CompareAndDelete(k, i+20))
+				} else {
+					expectLoadedFromDelete(t, k, i+20)(m.LoadAndDelete(k))
+				}
+				delete(want, k)
+				check(t, m, want)
+				// The freed slot can be used again.
+				tc.store(m, k, i+20)
+				want[k] = i + 20
+				check(t, m, want)
+				expectLoadedFromDelete(t, k, i+20)(m.LoadAndDelete(k))
+				delete(want, k)
+			}
+			check(t, m, want)
+		})
+	}
+}
+
+// TestHashTrieMapNaNLastLevel stores a key in a slot at the last level that
+// only holds a NaN. No hash bits are left to separate the two, even though
+// the NaN now has a different hash.
+func TestHashTrieMapNaNLastLevel(t *testing.T) {
+	if !goexperiment.WideTrie {
+		t.Skip("the default HashTrieMap still panics when it rehashes the NaN")
+	}
+	for _, tc := range []struct {
+		name  string
+		store func(m *isync.HashTrieMap[float64, int], k float64, v int)
+	}{
+		{"LoadOrStore", func(m *isync.HashTrieMap[float64, int], k float64, v int) { m.LoadOrStore(k, v) }},
+		{"Swap", func(m *isync.HashTrieMap[float64, int], k float64, v int) { m.Swap(k, v) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			nanHash := uintptr(0)
+			m := isync.NewHashTrieMapWithHash[float64, int](func(k float64) uintptr {
+				if k != k {
+					h := nanHash
+					nanHash = 2
+					return h
+				}
+				return uintptr(k)
+			})
+			tc.store(m, 1, 11)
+			tc.store(m, math.NaN(), 22)
+			tc.store(m, 0, 33)
+			expectPresent(t, 1.0, 11)(m.Load(1))
+			expectPresent(t, 0.0, 33)(m.Load(0))
+			n := 0
+			m.Range(func(float64, int) bool { n++; return true })
+			if n != 3 {
+				t.Errorf("Range visited %d entries, want 3", n)
+			}
+		})
+	}
+}
+
+func TestHashTrieMapHash63CollisionDeleteCleanup(t *testing.T) {
+	// Empty the last-level node with each delete method, so that both of
+	// them have to remove the node and its parent from the trie.
+	for _, tc := range []struct {
+		name string
+		// The key deleted last, which empties the last-level node.
+		first, last string
+		// Whether the last key is deleted with LoadAndDelete; the first
+		// key is deleted with the other method.
+		lastLoadAndDelete bool
+	}{
+		{"LoadAndDeleteLast", "k2", "k1", true},
+		{"CompareAndDeleteLast", "k1", "k2", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := isync.NewFinalBitCollisionHashTrieMap[string, int]("k1", "k2", "k3")
+			m.LoadOrStore("k1", 1)
+			m.LoadOrStore("k2", 2)
+			m.LoadOrStore("k3", 3)
+			expectPresent(t, "k3", 3)(m.Load("k3"))
+
+			values := map[string]int{"k1": 1, "k2": 2}
+			del := func(key string, loadAndDelete bool) {
+				if loadAndDelete {
+					expectLoadedFromDelete(t, key, values[key])(m.LoadAndDelete(key))
+				} else {
+					expectDeleted(t, key, values[key])(m.CompareAndDelete(key, values[key]))
+				}
+			}
+			del(tc.first, !tc.lastLoadAndDelete)
+			expectPresent(t, tc.last, values[tc.last])(m.Load(tc.last))
+			expectPresent(t, "k3", 3)(m.Load("k3"))
+			del(tc.last, tc.lastLoadAndDelete)
+			expectMissing(t, "k1", 0)(m.Load("k1"))
+			expectMissing(t, "k2", 0)(m.Load("k2"))
+			expectPresent(t, "k3", 3)(m.Load("k3"))
+
+			expectStored(t, "k1", 4)(m.LoadOrStore("k1", 4))
+			expectStored(t, "k2", 5)(m.LoadOrStore("k2", 5))
+			expectPresent(t, "k1", 4)(m.Load("k1"))
+			expectPresent(t, "k2", 5)(m.Load("k2"))
+			expectPresent(t, "k3", 3)(m.Load("k3"))
+		})
+	}
+}
+
+func TestHashTrieMapCompareAndDeletePanicUnlocks(t *testing.T) {
+	if !goexperiment.WideTrie {
+		t.Skip("the default HashTrieMap still keeps the node locked after the panic")
+	}
+	var m isync.HashTrieMap[string, any]
+	m.Store("k", []int{1})
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("CompareAndDelete of uncomparable values did not panic")
+			}
+		}()
+		m.CompareAndDelete("k", []int{1})
+	}()
+
+	// The node holding "k" must not stay locked.
+	done := make(chan struct{})
+	go func() {
+		m.Store("k", 2)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Store blocked after a CompareAndDelete panic")
+	}
+	expectPresent(t, "k", any(2))(m.Load("k"))
+}
+
+func TestHashTrieMapNaNChainHead(t *testing.T) {
+	if !goexperiment.WideTrie {
+		t.Skip("the default HashTrieMap still rehashes the NaN at the head of a chain")
+	}
+	// 1.0 and the first hash of the NaN collide on all bits, so the NaN
+	// becomes the head of a chain holding 1.0. 2.0 then shares the root slot
+	// of that chain, and moving the chain must not use a new hash of the NaN.
+	m := isync.NewNaNChainHashTrieMap[int](1.0, 2.0)
+	m.Store(1.0, 1)
+	m.Store(math.NaN(), 0)
+	m.Store(2.0, 2)
+	expectPresent(t, 1.0, 1)(m.Load(1.0))
+	expectPresent(t, 2.0, 2)(m.Load(2.0))
 }
 
 func testHashTrieMap(t *testing.T, newMap func() *isync.HashTrieMap[string, int]) {

@@ -856,6 +856,15 @@ func (t *tester) registerTests() {
 		pkg:     "tango/conv/...",
 	})
 
+	// Test GOEXPERIMENT=widetrie. Without it hashtriemap_widetrie.go is not built.
+	if !strings.Contains(goexperiment, "widetrie") {
+		t.registerTest("GOEXPERIMENT=widetrie go test internal/sync sync unique", &goTest{
+			variant: "widetrie",
+			env:     []string{"GOEXPERIMENT=" + goexperiments("widetrie")},
+			pkgs:    []string{"internal/sync", "sync", "unique"},
+		})
+	}
+
 	// Test GOEXPERIMENT=runtimesecret.
 	if !strings.Contains(goexperiment, "runtimesecret") {
 		t.registerTest("GOEXPERIMENT=runtimesecret go test runtime/secret/...", &goTest{
